@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { eq, desc, gte, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, users, trades, flowStats, alerts, userSettings, Trade, FlowStat, Alert, UserSettings } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +89,89 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+// Money flow tracking functions
+export async function insertTrade(trade: typeof trades.$inferInsert) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  await db.insert(trades).values(trade);
+}
+
+export async function getRecentTrades(limit: number = 100) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(trades).orderBy(desc(trades.createdAt)).limit(limit);
+}
+
+export async function getTradesSince(timestamp: Date) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(trades).where(gte(trades.tradeTime, timestamp)).orderBy(desc(trades.tradeTime));
+}
+
+export async function insertFlowStat(stat: typeof flowStats.$inferInsert) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  await db.insert(flowStats).values(stat);
+}
+
+export async function getFlowStats(timeWindow: number, limit: number = 288) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select()
+    .from(flowStats)
+    .where(eq(flowStats.timeWindow, timeWindow))
+    .orderBy(desc(flowStats.timestamp))
+    .limit(limit);
+}
+
+export async function insertAlert(alert: typeof alerts.$inferInsert) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  await db.insert(alerts).values(alert);
+}
+
+export async function getRecentAlerts(limit: number = 50) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(alerts).orderBy(desc(alerts.createdAt)).limit(limit);
+}
+
+export async function getAlertsSince(timestamp: Date) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(alerts).where(gte(alerts.createdAt, timestamp)).orderBy(desc(alerts.createdAt));
+}
+
+export async function getUserSettings(userId: number) {
+  const db = await getDb();
+  if (!db) return null;
+  
+  const result = await db.select().from(userSettings).where(eq(userSettings.userId, userId)).limit(1);
+  return result.length > 0 ? result[0] : null;
+}
+
+export async function upsertUserSettings(userId: number, settings: Partial<Omit<typeof userSettings.$inferInsert, 'userId'>>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  const existing = await getUserSettings(userId);
+  
+  if (existing) {
+    await db.update(userSettings)
+      .set({ ...settings, updatedAt: new Date() })
+      .where(eq(userSettings.userId, userId));
+  } else {
+    await db.insert(userSettings).values({
+      userId,
+      ...settings,
+    } as any);
+  }
+}
